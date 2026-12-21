@@ -9,6 +9,7 @@ module FlavourSaver
       end
 
       def each(collection)
+        Dispatch.check_iterable!(collection)
         return unless collection.respond_to?(:each)
 
         r = []
@@ -57,6 +58,12 @@ module FlavourSaver
         extend(mixin)
       end
 
+      # The wrapped object. Not an instance method, which a helper or local of
+      # the same name could replace.
+      def self.source_of(decorator)
+        decorator.instance_variable_get(:@source)
+      end
+
       def array?
         !!@source.is_a?(Array)
       end
@@ -78,6 +85,26 @@ module FlavourSaver
         # I would rather have it raise a NameError, but Moustache
         # compatibility requires that missing helpers return
         # nothing. A good place for bugs to hide.
+        #
+        # SECURITY: public_send here is load-bearing, not stylistic. Do not
+        # change it back to send.
+        #
+        # Private Kernel methods -- system, eval, exec, fork -- are deliberately
+        # not refused by Runtime#forbidden_method?, because refusing them would
+        # also refuse the ~60 context methods that share a name with one. They
+        # are safe because they cannot be reached: public_send skips them, so
+        # they arrive here, and this call skips them again.
+        #
+        # That makes this the only thing standing between a context that
+        # overreports respond_to? -- a proxy or delegator answering true to
+        # everything -- and arbitrary command execution. Reverting it to send
+        # reopens {{system "..."}} on such a context; verified, not theorised.
+        #
+        # public_send alone isn't enough. system is private on most objects but
+        # public on Kernel itself, and a template can choose which object it calls.
+        # So Runtime#evaluate_call also runs Dispatch.check! before a template's call
+        # gets here. The check isn't in this method because helpers also come through
+        # here, and they are trusted.
         @source.public_send(name, *args, &b) if @source.respond_to? name
       end
     end
