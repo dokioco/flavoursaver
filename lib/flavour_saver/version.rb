@@ -1,3 +1,3 @@
 module FlavourSaver
-  VERSION = "0.5.0-dokio"
+  VERSION = "0.5.1-dokio"
 end

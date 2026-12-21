@@ -11,6 +11,7 @@ module FlavourSaver
       def each(collection)
         return unless collection.respond_to?(:each)
 
+        Dispatch.check_iterable!(collection)
         r = []
         count = 0
         collection.each do |element|
@@ -57,6 +58,12 @@ module FlavourSaver
         extend(mixin)
       end
 
+      # The wrapped object. Not an instance method, which a helper or local of
+      # the same name could replace.
+      def self.source_of(decorator)
+        decorator.instance_variable_get(:@source)
+      end
+
       def array?
         !!@source.is_a?(Array)
       end
@@ -78,6 +85,17 @@ module FlavourSaver
         # I would rather have it raise a NameError, but Moustache
         # compatibility requires that missing helpers return
         # nothing. A good place for bugs to hide.
+        #
+        # SECURITY: public_send here is load-bearing, not stylistic. Do not
+        # change it to send: private Kernel methods (system, eval, exec...)
+        # are only unreachable from templates because this skips them, even
+        # on a context that overreports respond_to?.
+        #
+        # public_send alone isn't enough, since a template can choose which
+        # object it calls (system is public on Kernel itself), so
+        # Runtime#evaluate_call also runs Dispatch.check! before a template's
+        # call gets here. The check isn't in this method because helpers also
+        # come through here, and they are trusted.
         @source.public_send(name, *args, &b) if @source.respond_to? name
       end
     end
@@ -89,7 +107,7 @@ module FlavourSaver
     end
 
     def register_helper(method,&b)
-      if method.respond_to? :name
+      if !method.is_a?(Symbol) && method.respond_to?(:name)
         registered_helpers[method.name.to_sym] = method
       elsif b
         registered_helpers[method.to_sym] = b

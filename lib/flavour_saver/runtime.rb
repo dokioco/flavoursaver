@@ -98,15 +98,21 @@ module FlavourSaver
         depth = call.depth
         (2..depth).inject(parent) { |p| p.parent }.evaluate_call(call.to_callnode,&block)
       when LiteralCallNode
+        source = Helpers::Decorator.source_of(context)
+        Dispatch.check!(source, :[]) if source
         result = context.send(:[], call.name)
         result = result.call(*call.arguments.map { |a| evaluate_argument(a) },&block) if result.respond_to? :call
         result
       when LocalVarNode
         result = private_variable_get(call.name)
       else
+        if forbidden_method? context, call.name
+          raise ForbiddenMethodException, "Refusing to call #{call.name.inspect} from a template: it isn't a helper, a local, or part of the template context's own API. Register a helper if you meant to expose it, or use #{"{{[#{call.name}]}}"} to read a data field of that name."
+        end
         if call.parent.is_a? BlockExpressionNode and !context.respond_to? call.name
           raise UnknownHelperException, "Template context doesn't respond to method #{call.name.inspect}."
         end
+        check_forwarded_call!(context, call.name)
         context.public_send(call.name, *call.arguments.map { |a| evaluate_argument(a) }, &block)
       end
     end
@@ -145,6 +151,7 @@ module FlavourSaver
         # If the result is collectiony then act as an implicit
         # "each"
         if result && result.respond_to?(:each)
+          Dispatch.check_iterable!(result)
           if result.respond_to?(:size) && (result.size > 0)
             r = []
             # Not using #each_with_index because the object might
@@ -214,6 +221,81 @@ module FlavourSaver
     end
 
     private
+
+    # A name the decorator doesn't publicly define is about to be forwarded to
+    # the object it wraps, so that object has to allow it.
+    def check_forwarded_call!(context, name)
+      return if context.singleton_class.public_method_defined?(name)
+
+      source = Helpers::Decorator.source_of(context)
+      Dispatch.check!(source, name) if source.respond_to?(name)
+    end
+
+    # True unless +name+ resolves to something the application deliberately
+    # made available to templates.
+    #
+    # This is an allowlist of *owners* rather than a denylist of names, because
+    # a name denylist cannot be made complete. Object's inherited API is the
+    # obvious hazard (instance_eval, send, instance_exec), but it is not the
+    # whole of it: ActiveSupport mixes Object#try in from its own module and it
+    # forwards to public_send, and Decorator#method_missing is public and
+    # forwards to the context. Neither appears in Object.instance_methods.
+    #
+    # Legitimately dispatchable on the decorator itself: helpers and locals,
+    # which live on a module extended onto this runtime's decorator and so are
+    # absent from Decorator.ancestors; and the built-in helpers, which
+    # Defaults owns.
+    #
+    # Dokio: modules included into Defaults also count as built-in helpers.
+    # Dokio adds its template helpers with
+    # `Helpers::Defaults.include(DokioTemplateHelpers)`, so their owner is
+    # that module rather than Defaults. Only modules that sit between Defaults
+    # and Object in the ancestor chain qualify; anything mixed into Object
+    # itself (Kernel, ActiveSupport's Object extensions such as try) does not.
+    #
+    # This judges the decorator only. Calls the decorator forwards to the
+    # object it wraps are judged separately, by Dispatch.check!.
+    #
+    # A name the decorator doesn't define at all raises NameError here, which
+    # means it will be delegated to the context object by method_missing --
+    # ordinary template dispatch, and allowed.
+    #
+    # Only *publicly* reachable names are refused. #method resolves private
+    # methods too, and refusing those as well would break every context method
+    # sharing a name with a private Kernel method -- format, open, select,
+    # print, test, load and some sixty others. They aren't reachable through
+    # public_send in any case: they fall through to method_missing, which is
+    # guarded by its own use of public_send.
+    def forbidden_method?(context, name)
+      owner = begin
+                context.method(name).owner
+              rescue NameError
+                return false
+              end
+
+      return false if helper_owner?(owner)
+      return false unless Helpers::Decorator.ancestors.include? owner
+
+      begin
+        context.singleton_class.public_method_defined? name
+      rescue TypeError
+        # Integer, Symbol and Float have no singleton class. A primitive can't
+        # carry a singleton method, so a name that resolved on one is
+        # necessarily inherited -- refuse it. Reached only if a primitive is
+        # ever passed here undecorated; the decorator wrapping in evaluate_call
+        # normally prevents that, but the predicate must be correct on its own.
+        true
+      end
+    end
+
+    # Defaults, or a module included into it (see forbidden_method?).
+    def helper_owner?(owner)
+      return true if owner.equal? Helpers::Defaults
+
+      ancestors = Helpers::Defaults.ancestors
+      index = ancestors.index(owner)
+      !index.nil? && index < ancestors.index(::Object)
+    end
 
     def escape(output)
       # If the string is already marked as html_safe then don't escape it any further.

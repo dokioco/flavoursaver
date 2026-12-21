@@ -19,6 +19,9 @@ Gem::Specification.new do |gem|
   gem.add_development_dependency 'rspec-core', '~> 3'
   gem.add_development_dependency 'rspec-mocks', '~> 3'
   gem.add_development_dependency 'rspec-expectations', '~> 3'
+  # The RCE specs load ActiveSupport: what a Rails app loads (Object#try,
+  # String#constantize, SafeBuffer...) is part of the surface under test.
+  gem.add_development_dependency 'activesupport', '>= 7.1'
 
   gem.add_dependency 'rltk', '~> 2.2.1'
 end
