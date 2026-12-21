@@ -269,7 +269,7 @@ module FlavourSaver
                 return false
               end
 
-      return false if owner.equal? Helpers::Defaults
+      return false if owner.equal?(Helpers::Defaults) || Helpers.helper_module?(owner)
       return false unless Helpers::Decorator.ancestors.include? owner
 
       begin

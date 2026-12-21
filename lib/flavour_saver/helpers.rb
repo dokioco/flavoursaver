@@ -111,6 +111,14 @@ module FlavourSaver
 
     module_function
 
+    # Modules an application mixes into Defaults to add its own helpers
+    # (Defaults.include(MyHelpers)). They are trusted like Defaults' own
+    # helpers. Object's ancestors (Kernel and friends) are not.
+    def helper_module?(owner)
+      Defaults.ancestors.take_while { |ancestor| !ancestor.equal?(::Object) }.include?(owner) &&
+        !Decorator.ancestors.take_while { |ancestor| !ancestor.equal?(Defaults) }.include?(owner)
+    end
+
     def registered_helpers
       @registered_helpers ||= {}
     end
